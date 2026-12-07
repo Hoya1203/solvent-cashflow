@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Solvent — technical appendix</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm; }
+  body { font-family: Georgia, 'Times New Roman', serif; color: #1a1c1e; font-size: 10.4pt; line-height: 1.5; }
+  h1 { font-size: 22pt; margin: 0 0 2mm; letter-spacing: -0.01em; }
+  h2 { font-size: 12pt; margin: 7mm 0 2mm; border-bottom: 0.4pt solid #d8d1c3; padding-bottom: 1.2mm; }
+  h3 { font-size: 10.6pt; margin: 4mm 0 1mm; }
+  p, li { margin: 0 0 1.6mm; }
+  ul { padding-left: 5mm; }
+  .kicker { font-family: Helvetica, Arial, sans-serif; font-size: 7.6pt; letter-spacing: 0.16em; text-transform: uppercase; color: #777; }
+  .lead { color: #444; margin-bottom: 4mm; }
+  table { width: 100%; border-collapse: collapse; font-size: 9.4pt; margin: 2mm 0 3mm; }
+  th { text-align: left; font-family: Helvetica, Arial, sans-serif; font-size: 7.6pt; letter-spacing: 0.08em; text-transform: uppercase; color: #777; font-weight: 600; border-bottom: 0.4pt solid #d8d1c3; padding: 1.2mm 2mm 1.2mm 0; }
+  td { border-bottom: 0.3pt solid #ece5d8; padding: 1.4mm 2mm 1.4mm 0; vertical-align: top; }
+  code, .mono { font-family: 'Courier New', monospace; font-size: 8.8pt; }
+  .formula { font-family: 'Courier New', monospace; font-size: 8.6pt; background: #f4f1e9; padding: 2.4mm 3mm; border-left: 1.4pt solid #c8bfad; margin: 2mm 0 3mm; }
+  .note { font-size: 9.2pt; color: #555; }
+  .cols { display: flex; gap: 8mm; }
+  .cols > div { flex: 1; }
+  footer { margin-top: 8mm; border-top: 0.4pt solid #d8d1c3; padding-top: 2mm; font-size: 8.4pt; color: #777; }
+</style>
+</head>
+<body>
+
+<div class="kicker">SLAY HACKS 2026 · technical appendix</div>
+<h1>Solvent</h1>
+<p class="lead">An on-device cash-flow copilot for irregular income. This appendix documents the model card, the
+forecast specification, the test coverage and the privacy boundaries behind the live demo at
+hoya1203.github.io/solvent-cashflow.</p>
+
+<h2>1. System</h2>
+<table>
+  <tr><th style="width:32%">Layer</th><th>What it does</th></tr>
+  <tr><td>Statement reader</td><td>Tolerant CSV parser (date/description/amount and date/description/debit/credit layouts). Unreadable rows are counted and reported, never silently dropped.</td></tr>
+  <tr><td>Merchant keyer</td><td>Lowercases, strips card processors, store numbers, dates, phone numbers, city/state codes, then keys on the first three meaningful tokens so the same merchant groups across months.</td></tr>
+  <tr><td>Classifier</td><td>Multinomial logistic regression over hashed character 3–5 grams (1,152 buckets) and word unigrams (384 buckets); 15 categories; 173 KB of JSON weights; softmax temperature 0.20.</td></tr>
+  <tr><td>Recurrence detector</td><td>≥3 charges per merchant+sign, median gap within tolerance of 7 / 14 / 30.44 / 91.3 / 365.25 days, ≥55% of gaps inside tolerance. Calendar advance for month-based cadences.</td></tr>
+  <tr><td>Forecaster</td><td>1,200 Monte Carlo paths over 60 days; bills scheduled, income delayed stochastically, discretionary spend bootstrapped from the person's own days.</td></tr>
+  <tr><td>Planner</td><td>Greedy search over levers (cancel a bill, shift an invoice earlier, shift a due date later), each step re-simulated with common random numbers; bisection for the buffer when no lever set reaches the target.</td></tr>
+  <tr><td>Interface</td><td>Static ES modules, hand-drawn SVG charts, no framework, no build step, no network calls after load.</td></tr>
+</table>
+
+<h2>2. Model card</h2>
+<table>
+  <tr><th>Measure</th><th>Value</th><th>Notes</th></tr>
+  <tr><td>Training data</td><td>~4,700 synthetic statement lines</td><td>Invented merchants; no real account was used</td></tr>
+  <tr><td>Held-out, unseen brand + descriptive word</td><td><strong>93.9%</strong></td><td>Primary generalisation number</td></tr>
+  <tr><td>Held-out, unseen bare brand name</td><td><strong>51.2%</strong></td><td>Published because it is poor</td></tr>
+  <tr><td>Combined held-out accuracy</td><td>77.7%</td><td>Weighted by split size</td></tr>
+  <tr><td>Expected calibration error</td><td>0.013</td><td>10-bin ECE, held-out set</td></tr>
+  <tr><td>Confidence temperature</td><td>0.20</td><td>Fitted on held-out merchants, not on training data</td></tr>
+</table>
+<p class="note">Deliberate limitation: the classifier is a routing aid, not a decision maker. A category only
+separates committed from discretionary spending; it never moves money, and every category is one tap from
+being corrected. Low-confidence lines are surfaced as "not sure".</p>
+
+<h2>3. Forecast specification</h2>
+<p>For each path <span class="mono">p</span> and day <span class="mono">d</span>:</p>
+<div class="formula">balance[p][d] = balance[p][d−1] − Σ bills[d] + Σ income[p][d] − spend[p][d] − extra[d]</div>
+<ul>
+  <li><strong>Bills</strong> land on their next due date and repeat on their cadence, advanced on the calendar for month-based rhythms.</li>
+  <li><strong>Income</strong> is due, then arrives after an exponential delay (mean 3.2 days). With probability 1 − reliability the payment slips a full cycle — the behaviour of an unpaid invoice. Payments dated before today are skipped, because that money is already in the opening balance.</li>
+  <li><strong>Spend</strong> is drawn from the person's own history: a zero-spend day with the observed weekday probability, otherwise the weekday mean scaled by an empirical multiplier drawn from their observed days.</li>
+  <li><strong>Risk</strong> is the share of paths whose minimum balance is below zero. <strong>Safe-to-spend</strong> is the largest daily allowance that keeps risk ≤ 5%, found by bisection over the same model.</li>
+</ul>
+<p class="note">Every scenario — before a fix, after a fix, a stress test — consumes the same draw bank in the same
+order (common random numbers), so the reported difference between two scenarios is the effect of the change
+rather than sampling noise.</p>
+
+<h2>4. Verification</h2>
+<table>
+  <tr><th>Suite</th><th>Tests</th><th>What it pins</th></tr>
+  <tr><td>Python (<span class="mono">pytest ml/tests</span>)</td><td>21 passing</td><td>Featuriser fingerprints shared with JavaScript, corpus determinism, exported weight integrity, published accuracy and calibration, reference inference</td></tr>
+  <tr><td>Browser engine (<span class="mono">docs/engine/selftest.js</span>)</td><td>28 passing</td><td>Same fingerprints in JS, CSV edge cases, cadence matching, price-rise and duplicate detection, p10 ≤ p50 ≤ p90, determinism, monotonicity in balance and under cancellation, safe-to-spend limits, planner ordering</td></tr>
+</table>
+<p>The Self-check tab of the live app runs the browser suite in the visitor's tab and prints the result, so the
+claim can be verified without reading the source.</p>
+
+<h2>5. Privacy and responsible use</h2>
+<ul>
+  <li>No backend, no account, no upload, no analytics, no cookies, no local storage. A pasted statement lives in memory and is gone when the tab closes.</li>
+  <li>No money moves: the app never connects to a bank and cannot initiate a payment.</li>
+  <li>The forecast is presented as a distribution with an explicit 10th percentile, not as a single certain number.</li>
+  <li>Accuracy is reported on merchants the model has never seen, including the failure case (~51% on bare brand names).</li>
+  <li>The demo persona, "Maya R.", is invented; its statement was generated by <span class="mono">ml/generate_persona.py</span> with a fixed seed.</li>
+</ul>
+
+<footer>
+Solvent · solo entry · live demo hoya1203.github.io/solvent-cashflow · source github.com/Hoya1203/solvent-cashflow · MIT
+</footer>
+
+</body>
+</html>

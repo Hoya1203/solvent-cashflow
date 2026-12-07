@@ -3,6 +3,7 @@
 **Know your next sixty days before they happen.**
 
 Live demo → **https://hoya1203.github.io/solvent-cashflow/**
+Demo video (3 min) → **https://youtu.be/DNo7TNuRx3k**
 
 Solvent is a cash-flow copilot for people whose income does not arrive on a fixed day:
 freelancers, shift workers, students with part-time hours. It reads a bank statement in the

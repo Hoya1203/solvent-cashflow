@@ -281,7 +281,7 @@ export function narrate(ledger, forecast, startBalance, currency = 'USD') {
     for (const bill of upcoming.slice(0, 3)) {
       drivers.push({
         label: bill.name,
-        amount: bill.amount,
+        amount: -bill.amount,
         date: new Date(bill.nextDueDay * 86400000).toISOString().slice(0, 10),
         kind: 'bill',
       });
@@ -293,7 +293,7 @@ export function narrate(ledger, forecast, startBalance, currency = 'USD') {
     for (const bill of near.slice(0, 3)) {
       drivers.push({
         label: bill.name,
-        amount: bill.amount,
+        amount: -bill.amount,
         date: bill.nextDueDay ? new Date(bill.nextDueDay * 86400000).toISOString().slice(0, 10) : riskDay.date,
         kind: 'bill',
       });
