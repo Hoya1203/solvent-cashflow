@@ -8,7 +8,7 @@
  */
 
 import { loadModel, makeClassifier } from './engine/classify.js';
-import { buildLedger } from './engine/ledger.js';
+import { buildLedger, nextOccurrences } from './engine/ledger.js';
 import { simulate, safeToSpend, makeDrawBank } from './engine/forecast.js';
 import { optimize, narrate, fixedMonthly } from './engine/plan.js';
 import { parseCSV } from './engine/csv.js';
@@ -30,7 +30,7 @@ const state = {
   plan: null,
   planBusy: false,
   locks: new Set(),
-  scenario: { cancelled: new Set(), shifts: {} },
+  scenario: { cancelled: new Set(), shifts: {}, billShifts: {} },
   settings: {
     currency: 'USD',
     balance: 0,
@@ -69,6 +69,12 @@ async function boot() {
   loadPayload(demo, 'demo');
   bindEvents();
   renderMethod();
+  const initial = window.location.hash.replace('#', '');
+  if (initial && document.getElementById(`view-${initial}`)) {
+    setView(initial);
+    if (initial === 'plan') runPlans();
+  }
+  window.__solvent = { state, runPlans, setView };
 }
 
 function loadPayload(payload, dataset) {
@@ -81,7 +87,7 @@ function loadPayload(payload, dataset) {
   state.settings.shock = 1;
   state.settings.extra = 0;
   state.locks = new Set();
-  state.scenario = { cancelled: new Set(), shifts: {} };
+  state.scenario = { cancelled: new Set(), shifts: {}, billShifts: {} };
   state.plan = null;
   state.ledger = buildLedger(payload.transactions, state.classifier, payload.meta.today);
   state.draws = makeDrawBank({
@@ -112,17 +118,22 @@ function scenarioConfig() {
     ...config,
     actions: { cancelled: state.scenario.cancelled },
     incomeShifts: state.scenario.shifts,
+    billShifts: state.scenario.billShifts,
   };
 }
 
 function recompute() {
   state.baseline = simulate(state.ledger, baseConfig());
   state.forecast = simulate(state.ledger, scenarioConfig());
-  state.safeDaily = safeToSpend(state.ledger, baseConfig(), 0.05);
+  state.safeDaily = safeToSpend(state.ledger, scenarioConfig(), 0.05);
 }
 
 function hasScenario() {
-  return state.scenario.cancelled.size > 0 || Object.keys(state.scenario.shifts).length > 0;
+  return (
+    state.scenario.cancelled.size > 0 ||
+    Object.keys(state.scenario.shifts).length > 0 ||
+    Object.keys(state.scenario.billShifts || {}).length > 0
+  );
 }
 
 /* --------------------------------------------------------------- render */
@@ -140,6 +151,11 @@ function renderHeader() {
   chip.textContent = state.dataset === 'demo' ? 'synthetic demo' : 'your statement';
   chip.className = 'chip plain';
   $('#balance-input').value = Math.round(state.settings.balance);
+  const reliability = Math.round(state.settings.reliability * 100);
+  if ($('#reliability')) {
+    $('#reliability').value = reliability;
+    $('#reliability-value').textContent = `${reliability}%`;
+  }
   $$('nav.tabs button, .mobile-tabs button').forEach((b) => {
     const on = b.dataset.view === state.view;
     b.setAttribute('aria-current', on ? 'true' : 'false');
@@ -152,11 +168,11 @@ function renderOverview() {
   $('#subtitle').textContent =
     `${meta.name} · ${meta.role} — ${ledger.transactions.length} statement lines read in this browser.`;
 
-  $('#safe-number').innerHTML = `${m(state.safeDaily * 7)}<span class="unit">${cur()}</span>`;
+  $('#safe-number').innerHTML = `${m(state.safeDaily * 7)}`;
   $('#safe-note').textContent =
     state.safeDaily > 0
       ? `≈ ${m2(state.safeDaily)} a day on top of your usual spending, at a 5% chance of going below zero`
-      : 'Your committed bills already exceed what the next 60 days can carry. The fixes below are the way out.';
+      : 'No discretionary room this week: committed bills and usual spending already fill the next 60 days. The Fix it tab is where that changes.';
 
   $('#stat-low').textContent = m(forecast.stats.minP10);
   $('#stat-median').textContent = m(forecast.stats.endP50);
@@ -170,14 +186,16 @@ function renderOverview() {
   fill.className = `fill-${risk >= 0.25 ? 'risk' : 'safe'}`;
   $('#risk-note').textContent = forecast.stats.firstRiskDate
     ? `Most likely to bite around ${fmtDate(forecast.stats.firstRiskDate, { long: true })}. Lowest 10% case: ${m(forecast.stats.minP10)}.`
-    : `Nothing in the next ${state.settings.horizon} days takes you below zero, even in the bottom 10% of futures.`;
+    : `You stay above zero in ${Math.round((1 - risk) * 100)} of 100 futures. Lowest 10% case: ${m(forecast.stats.minP10)}.`;
 
   const chipWrap = $('#scenario-chip');
   if (hasScenario()) {
     const parts = [];
     if (state.scenario.cancelled.size) parts.push(`${state.scenario.cancelled.size} cancelled`);
     const shifts = Object.keys(state.scenario.shifts).length;
+    const movedBills = Object.keys(state.scenario.billShifts || {}).length;
     if (shifts) parts.push(`${shifts} invoice moved`);
+    if (movedBills) parts.push(`${movedBills} due date moved`);
     chipWrap.innerHTML = `<span class="chip safe">scenario · ${parts.join(' · ')}</span>`;
   } else {
     chipWrap.innerHTML = '<span class="chip plain">current plan</span>';
@@ -264,13 +282,11 @@ function drawFan() {
   const horizon = state.settings.horizon;
   for (const bill of state.ledger.recurring) {
     if (bill.sign !== 'out') continue;
-    let day = bill.nextDueDay;
-    for (let guard = 0; guard < 12 && day < state.ledger.todayDay + horizon; guard += 1) {
+    for (const day of nextOccurrences(bill, fromDay(state.ledger.todayDay), horizon)) {
       const index = day - state.ledger.todayDay;
-      if (index >= 0) {
+      if (index >= 0 && index < days.length) {
         parts.push(`<line class="bill-tick" x1="${x(index).toFixed(1)}" x2="${x(index).toFixed(1)}" y1="${H - padB}" y2="${H - padB + 5}"/>`);
       }
-      day += Math.round(bill.intervalDays);
     }
   }
   for (const stream of state.ledger.income.streams) {
@@ -324,6 +340,7 @@ function drawUpcoming() {
   const rows = [];
   const horizonDay = state.ledger.todayDay + 31;
   for (const bill of state.ledger.recurring) {
+    if (bill.sign !== 'out') continue;
     if (bill.nextDueDay > horizonDay) continue;
     rows.push({ day: bill.nextDueDay, name: bill.name, amount: -bill.amount, kind: 'bill', cadence: bill.cadence });
   }
@@ -453,6 +470,9 @@ function renderPlan() {
         if (s.type === 'cancel') {
           return `<li><span>Cancel ${s.name}</span><span class="mono">${money(s.monthly, currency, { digits: currency === 'KRW' ? 0 : 2 })}/mo</span></li>`;
         }
+        if (s.type === 'billShift') {
+          return `<li><span>Move ${s.name} one week later</span><span class="mono">free</span></li>`;
+        }
         return `<li><span>Invoice ${s.name} 10 days earlier</span><span class="mono">moves ${money(s.amount, currency, { digits: 0 })}</span></li>`;
       })
       .join('');
@@ -467,12 +487,42 @@ function renderPlan() {
       <ul class="plan-actions">${actions}</ul>
       <div class="plan-metrics">
         <div><div class="k">risk now → after</div><div class="v">${pct(plan.baseRisk)} → ${pct(p.risk)}</div></div>
-        <div><div class="k">monthly cost</div><div class="v">${money(p.monthlySaving, currency, { digits: currency === 'KRW' ? 0 : 2 })}</div></div>
+        <div><div class="k">monthly cost</div><div class="v">${p.monthlySaving === 0 ? 'nothing' : money(p.monthlySaving, currency, { digits: currency === 'KRW' ? 0 : 2 })}</div></div>
         <div><div class="k">lowest 10% case</div><div class="v">${m(p.minP10)}</div></div>
       </div>
       <button class="btn small primary" data-act="apply-plan" data-index="${index}">Rehearse this plan</button>
     </div>`);
   });
+
+  if (plan.single?.length) {
+    const rows = plan.single.slice(0, 6).map((entry) => {
+      const label = entry.lever.label;
+      const after = pct(entry.risk);
+      const dropPoints = Math.round(entry.drop * 100);
+      return `<div class="row between" style="font-size:13.5px;padding:6px 0;border-bottom:1px solid var(--line)">
+        <span>${label}</span>
+        <span class="muted mono">alone: ${after} ${dropPoints > 0 ? `(−${dropPoints}pt)` : ''}</span>
+      </div>`;
+    }).join('');
+    if (plan.bufferNeeded && !plan.solved) {
+      cards.push(`<div class="card">
+        <div class="row between">
+          <h3>The part a phone call cannot fix</h3>
+          <span class="chip safe">${pct(plan.bufferRisk)} risk</span>
+        </div>
+        <p style="margin-top:8px">What is left is one client paying late. Holding <strong>${m(plan.bufferNeeded)}</strong> more in reserve closes the gap — the cheapest lever after that is a buffer, not another cancellation.</p>
+      </div>`);
+    }
+
+    cards.push(`<div class="card">
+      <div class="spread" style="margin-bottom:6px">
+        <h3>Each change, on its own</h3>
+        <span class="label">measured against ${pct(plan.baseRisk)}</span>
+      </div>
+      <p class="muted" style="font-size:13px;margin-bottom:8px">Cancelling things is the loudest lever, not usually the strongest one.</p>
+      ${rows}
+    </div>`);
+  }
 
   cards.push(`<p class="muted" style="font-size:12.5px">${plan.considered} scenarios simulated. Each one uses the same random draws, so the difference you see is the effect of the change.</p>`);
   results.innerHTML = cards.join('');
@@ -538,10 +588,12 @@ function runPlans() {
         maxSteps: 4,
       });
       status.innerHTML = state.plan.solved
-        ? `The cheapest way inside ${pct(state.plan.target)} is ${state.plan.cheapest.steps.length} change${state.plan.cheapest.steps.length > 1 ? 's' : ''}, costing ${money(state.plan.cheapest.monthlySaving, cur(), { digits: 0 })} a month.`
+        ? (state.plan.cheapest.monthlySaving === 0
+          ? `${state.plan.cheapest.steps.length} free phone call${state.plan.cheapest.steps.length > 1 ? 's' : ''} put you inside ${pct(state.plan.target)} — nothing needs cancelling.`
+          : `The cheapest way inside ${pct(state.plan.target)} is ${state.plan.cheapest.steps.length} change${state.plan.cheapest.steps.length > 1 ? 's' : ''}, costing ${money(state.plan.cheapest.monthlySaving, cur(), { digits: 0 })} a month.`)
         : state.plan.baseRisk <= state.plan.target
           ? `You are already at ${pctx(state.plan.baseRisk)} risk — inside your ${pct(state.plan.target)} target.`
-          : `No combination of cancellations reached ${pct(state.plan.target)}. The last plan below is as far as these levers go.`;
+          : `These levers stop at ${pct(state.plan.plans.at(-1)?.risk ?? state.plan.baseRisk)}. The rest is the invoice itself — a buffer, not a cancellation, is what closes it.`;
       status.className = state.plan.solved || state.plan.baseRisk <= state.plan.target ? 'notice' : 'notice risk';
       renderPlan();
     } finally {
@@ -560,18 +612,20 @@ function applyPlan(index) {
   const chosen = plan.plans[index].steps;
   const cancelled = new Set();
   const shifts = {};
+  const billShifts = {};
   for (const step of chosen) {
     if (step.type === 'cancel') cancelled.add(step.id);
     if (step.type === 'shift') shifts[step.index] = step.days;
+    if (step.type === 'billShift') billShifts[step.id] = step.days;
   }
-  state.scenario = { cancelled, shifts };
+  state.scenario = { cancelled, shifts, billShifts };
   recompute();
   renderAll();
   setView('overview');
 }
 
 function clearScenario() {
-  state.scenario = { cancelled: new Set(), shifts: {} };
+  state.scenario = { cancelled: new Set(), shifts: {}, billShifts: {} };
   recompute();
   renderAll();
 }

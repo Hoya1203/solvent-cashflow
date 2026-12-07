@@ -13,7 +13,8 @@
  * percentage points.
  */
 
-import { fromDay, rng, quantile, clamp } from './util.js';
+import { fromDay, toDay, rng, quantile, clamp } from './util.js';
+import { nextOccurrences } from './ledger.js';
 
 const DEFAULT_PATHS = 1200;
 const DEFAULT_HORIZON = 60;
@@ -26,24 +27,20 @@ export function makeDrawBank({ paths, days, channels, seed = 20261208 }) {
   return { bank, paths, days, channels };
 }
 
-function buildBillSchedule(recurring, startDay, days, actions) {
+function buildBillSchedule(recurring, startDay, days, actions, billShifts) {
   const schedule = Array.from({ length: days }, () => []);
   const cancelled = actions?.cancelled || new Set();
   const reduced = actions?.reduced || new Map();
+  const shifts = billShifts || {};
   for (const bill of recurring) {
     if (bill.sign !== 'out') continue;
     if (cancelled.has(bill.id)) continue;
     const factor = reduced.get(bill.id) ?? 1;
     const amount = bill.amount * factor;
-    let due = bill.nextDueDay;
-    let guard = 0;
-    while (due < startDay && guard < 48) {
-      due += Math.round(bill.intervalDays);
-      guard += 1;
-    }
-    for (let d = due; d < startDay + days; d += Math.round(bill.intervalDays)) {
-      const index = d - startDay;
-      if (index >= 0) schedule[index].push({ id: bill.id, amount });
+    const shift = shifts[bill.id] || 0;
+    for (const due of nextOccurrences(bill, fromDay(startDay), days)) {
+      const index = due + shift - startDay;
+      if (index >= 0 && index < days) schedule[index].push({ id: bill.id, amount });
     }
   }
   return schedule;
@@ -76,7 +73,7 @@ export function simulate(ledger, config = {}) {
     amount: s.amount * incomeShock,
     nextDueDay: s.nextDueDay + (shifts[index] || 0),
   }));
-  const bills = buildBillSchedule(ledger.recurring, startDay, horizon, actions);
+  const bills = buildBillSchedule(ledger.recurring, startDay, horizon, actions, config.billShifts);
 
   const { weekdayMean, weekdayZero, multipliers } = ledger.spend;
   const zeroFloor = ledger.spend.overallDaily > 0 ? 0 : 1;
@@ -84,8 +81,11 @@ export function simulate(ledger, config = {}) {
   const balances = [];
   for (let p = 0; p < paths; p += 1) {
     let balance = balance0;
-    const received = new Array(streams.length).fill(false);
-    const arrival = new Array(streams.length).fill(-1);
+    // One pending arrival and one next-due date per stream, per path: an invoice
+    // stream pays repeatedly, not once.
+    const pending = new Array(streams.length).fill(-1);
+    const due = streams.map((stream) => stream.nextDueDay);
+    const backgroundDaily = ledger.income.background.dailyRate || 0;
     const row = new Float32Array(horizon);
     let cursor = p * draws.days * draws.channels;
 
@@ -95,7 +95,8 @@ export function simulate(ledger, config = {}) {
       // 1. Committed bills.
       for (const bill of bills[d]) balance -= bill.amount;
 
-      // 2. Income: decide lateness on the due day, credit on the arrival day.
+      // 2. Income: decide lateness on the due day, credit on the arrival day,
+      //    then schedule the next invoice in the stream.
       for (let s = 0; s < streams.length; s += 1) {
         const stream = streams[s];
         const uDelay = draws.bank[cursor];
@@ -103,20 +104,27 @@ export function simulate(ledger, config = {}) {
         const uAmount = draws.bank[cursor + 2];
         const uAmount2 = draws.bank[cursor + 3];
         cursor += 4;
-        if (arrival[s] === -1 && stream.nextDueDay <= startDay + d) {
+        if (pending[s] === -1 && due[s] <= startDay + d) {
           const exponential = -Math.log(clamp(uDelay, 0.0001, 0.9999)) * delayMean;
           let delay = Math.round(exponential);
           if (uOnTime > reliability) delay += stream.intervalDays;
-          // A payment expected before today is simply already in flight.
-          arrival[s] = Math.max(startDay, stream.nextDueDay + delay);
+          const arrival = due[s] + delay;
+          due[s] += Math.round(stream.intervalDays);
+          // A payment dated before today is already inside the opening balance.
+          // Moving a schedule earlier must not invent an extra payday.
+          if (arrival >= startDay) pending[s] = arrival;
         }
-        if (arrival[s] >= 0 && arrival[s] === startDay + d && !received[s]) {
+        if (pending[s] === startDay + d) {
           const noise = (uAmount + uAmount2 - 1) * 2; // ~[-1, 1]
           const amount = Math.max(0, stream.amount * (1 + noise * stream.variability * 0.8));
           balance += amount;
-          received[s] = true;
+          pending[s] = -1;
         }
       }
+
+      // Small one-off payouts that never formed a stream are carried at their
+      // observed daily average rather than at zero.
+      if (backgroundDaily) balance += backgroundDaily;
 
       // 3. Discretionary spending, bootstrapped from the person's own days.
       const uZero = draws.bank[cursor];

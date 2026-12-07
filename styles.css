@@ -116,8 +116,8 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 /* ---------- layout ---------- */
 main { padding: 34px 0 80px; }
 section.view { display: none; }
-section.view.active { display: block; animation: fade 220ms ease; }
-@keyframes fade { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+section.view.active { display: block; animation: rise 180ms ease-out; }
+@keyframes rise { from { transform: translateY(3px); } to { transform: none; } }
 
 .grid { display: grid; gap: 18px; }
 .cols-3 { grid-template-columns: 1.15fr 1fr 1fr; }
@@ -326,7 +326,12 @@ footer.site .wrap { display: flex; justify-content: space-between; gap: 16px; fl
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .hide { display: none !important; }
+.short { display: none; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+.mobile-tabs { display: none; gap: 6px; overflow-x: auto; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.mobile-tabs button { background: none; border: 1px solid var(--line); border-radius: 99px; padding: 5px 11px; font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
+.mobile-tabs button[aria-current="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 
 @media (max-width: 920px) {
   .hero, .cols-3, .cols-2 { grid-template-columns: 1fr; }
@@ -335,6 +340,13 @@ footer.site .wrap { display: flex; justify-content: space-between; gap: 16px; fl
   .mobile-tabs { display: flex; }
   main { padding-top: 20px; }
 }
+@media (max-width: 760px) {
+  .top-inner { flex-wrap: wrap; height: auto; padding: 10px 0; row-gap: 8px; }
+  #dataset-chip { display: none; }
+  .btn .long { display: none; }
+  .btn .short { display: inline; }
+  .top-right .btn { padding: 7px 11px; }
+}
 @media (max-width: 640px) {
   .wrap { padding: 0 16px; }
   .headline-card { padding: 20px 18px; }
@@ -342,9 +354,6 @@ footer.site .wrap { display: flex; justify-content: space-between; gap: 16px; fl
   table.list th:nth-child(3), table.list td:nth-child(3) { display: none; }
 }
 
-.mobile-tabs { display: none; gap: 6px; overflow-x: auto; padding: 10px 0; border-bottom: 1px solid var(--line); }
-.mobile-tabs button { background: none; border: 1px solid var(--line); border-radius: 99px; padding: 5px 11px; font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
-.mobile-tabs button[aria-current="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 
 @media print {
   header.top, nav, .btn, footer.site { display: none; }

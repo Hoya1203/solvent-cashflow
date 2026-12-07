@@ -4,7 +4,7 @@
  * load. Nothing here talks to a network.
  */
 
-import { vectorize, featureNames, DIM } from './features.js';
+import { vectorize, featureNames, DIM, CHAR_DIM } from './features.js';
 
 const FALLBACK_RULES = [
   [/invoice|payout|retainer|payroll|salary|refund/i, 'income'],
@@ -62,18 +62,33 @@ export function makeClassifier(model) {
     for (let i = 1; i < probs.length; i += 1) if (probs[i] > probs[best]) best = i;
 
     const names = featureNames(description);
-    const contributions = [];
+    const words = [];
+    const grams = [];
     const w = model.weights[best];
     for (const [bucket, x] of vec) {
       const weight = w[bucket] * x;
-      if (weight > 0) contributions.push({ token: names.get(bucket) || `#${bucket}`, weight });
+      if (weight <= 0) continue;
+      const token = names.get(bucket) || `#${bucket}`;
+      // Word-level features are readable; character fragments are shown
+      // trimmed, and only after the words.
+      if (bucket >= CHAR_DIM) words.push({ token, weight });
+      else grams.push({ token: token.trim(), weight });
     }
-    contributions.sort((a, b) => b.weight - a.weight);
+    words.sort((a, b) => b.weight - a.weight);
+    grams.sort((a, b) => b.weight - a.weight);
+    const seen = new Set();
+    const evidence = [];
+    for (const item of [...words, ...grams]) {
+      if (!item.token || seen.has(item.token)) continue;
+      seen.add(item.token);
+      evidence.push({ token: item.token, weight: Math.round(item.weight * 1000) / 1000 });
+      if (evidence.length === 4) break;
+    }
 
     return {
       category: model.classes[best],
       confidence: probs[best],
-      evidence: contributions.slice(0, 5).map((c) => ({ token: c.token, weight: Math.round(c.weight * 1000) / 1000 })),
+      evidence,
       source: 'model',
     };
   };

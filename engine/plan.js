@@ -104,7 +104,23 @@ export function leversFor(ledger, locks = new Set()) {
       monthly: 0,
       label: `Invoice ${s.name} 10 days earlier`,
     }));
-  return [...cancels, ...shifts];
+  // Moving a due date is free and often more powerful than cancelling: rent
+  // landing four days before an invoice is a timing problem, not a spending one.
+  const billShifts = [...ledger.recurring]
+    .filter((s) => s.sign === 'out' && s.intervalDays >= 25)
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 2)
+    .map((s) => ({
+      type: 'billShift',
+      key: `bill:${s.id}`,
+      id: s.id,
+      name: s.name,
+      days: 7,
+      amount: s.amount,
+      monthly: 0,
+      label: `Move ${s.name} one week later`,
+    }));
+  return [...cancels, ...shifts, ...billShifts];
 }
 
 function applyLever(state, lever) {
@@ -112,6 +128,10 @@ function applyLever(state, lever) {
     const cancelled = new Set(state.cancelled);
     cancelled.add(lever.id);
     return { ...state, cancelled, chosen: [...state.chosen, lever] };
+  }
+  if (lever.type === 'billShift') {
+    const billShifts = { ...state.billShifts, [lever.id]: lever.days };
+    return { ...state, billShifts, chosen: [...state.chosen, lever] };
   }
   const shifts = { ...state.shifts, [lever.index]: lever.days };
   return { ...state, shifts, chosen: [...state.chosen, lever] };
@@ -122,6 +142,7 @@ function stateToConfig(baseConfig, state) {
     ...baseConfig,
     actions: { ...(baseConfig.actions || {}), cancelled: state.cancelled },
     incomeShifts: state.shifts,
+    billShifts: state.billShifts,
   };
 }
 
@@ -143,7 +164,18 @@ export function optimize(ledger, baseConfig, options = {}) {
   const baseRisk = baseline.stats.probNegative;
   const levers = leversFor(ledger, locks);
 
-  let state = { cancelled: new Set(), shifts: {}, chosen: [] };
+  // What each change does on its own, before any combination. This is what
+  // makes the advice legible: "cancelling Adobe buys you 2 points, moving rent
+  // buys you 20".
+  const single = levers.map((lever) => {
+    const forecast = simulate(ledger, stateToConfig(baseConfig, applyLever(
+      { cancelled: new Set(), shifts: {}, billShifts: {}, chosen: [] },
+      lever,
+    )));
+    return { lever, risk: forecast.stats.probNegative, drop: baseRisk - forecast.stats.probNegative };
+  }).sort((a, b) => b.drop - a.drop);
+
+  let state = { cancelled: new Set(), shifts: {}, billShifts: {}, chosen: [] };
   let currentRisk = baseRisk;
   const plans = [];
   const evaluated = [];
@@ -162,7 +194,9 @@ export function optimize(ledger, baseConfig, options = {}) {
           best = { lever, nextState, forecast, risk, drop };
         }
       }
-      if (!best || best.drop < minDrop) break;
+      // The first step is accepted for any measurable gain, so the screen
+      // never says "nothing to do" while risk is still above target.
+      if (!best || best.drop < (plans.length === 0 ? 0.001 : minDrop)) break;
 
       state = best.nextState;
       currentRisk = best.risk;
@@ -185,13 +219,39 @@ export function optimize(ledger, baseConfig, options = {}) {
 
   const cheapest = plans.find((p) => p.reachesTarget) || null;
 
+  // When no combination of levers reaches the target, the remaining risk is the
+  // invoice itself: no cancellation saves you from a client paying a month
+  // late. The honest answer is a number, so find the buffer that would.
+  let bufferNeeded = null;
+  let bufferRisk = null;
+  if (!cheapest && baseRisk > target) {
+    const lastState = state;
+    const config = stateToConfig(baseConfig, lastState);
+    let lo = 0;
+    let hi = Math.max(1500, (baseConfig.startBalance || 0) * 2, ledger.income.monthlyAverage || 2000);
+    const atHi = simulate(ledger, { ...config, startBalance: (baseConfig.startBalance || 0) + hi });
+    if (atHi.stats.probNegative <= target) {
+      for (let i = 0; i < 9; i += 1) {
+        const mid = (lo + hi) / 2;
+        const probe = simulate(ledger, { ...config, startBalance: (baseConfig.startBalance || 0) + mid });
+        if (probe.stats.probNegative <= target) hi = mid;
+        else lo = mid;
+      }
+      bufferNeeded = Math.ceil(hi / 50) * 50;
+      bufferRisk = simulate(ledger, { ...config, startBalance: (baseConfig.startBalance || 0) + bufferNeeded }).stats.probNegative;
+    }
+  }
+
   return {
     baseRisk,
     baseStats: baseline.stats,
     target,
     levers,
+    single,
     plans,
     cheapest,
+    bufferNeeded,
+    bufferRisk,
     solved: Boolean(cheapest),
     considered: evaluated.length,
     reachable: plans.length ? plans[plans.length - 1].risk : baseRisk,
@@ -216,6 +276,17 @@ export function narrate(ledger, forecast, startBalance, currency = 'USD') {
   upcoming.sort((a, b) => a.nextDueDay - b.nextDueDay);
 
   const drivers = [];
+  if (!riskDay) {
+    // No risk day: show what the next three weeks actually cost.
+    for (const bill of upcoming.slice(0, 3)) {
+      drivers.push({
+        label: bill.name,
+        amount: bill.amount,
+        date: new Date(bill.nextDueDay * 86400000).toISOString().slice(0, 10),
+        kind: 'bill',
+      });
+    }
+  }
   if (riskDay) {
     const windowStart = riskDay.day - 12;
     const near = upcoming.filter((b) => b.nextDueDay >= windowStart && b.nextDueDay <= riskDay.day + 3);
@@ -223,7 +294,7 @@ export function narrate(ledger, forecast, startBalance, currency = 'USD') {
       drivers.push({
         label: bill.name,
         amount: bill.amount,
-        date: fmtDate(bill.nextDueDay ? new Date(bill.nextDueDay * 86400000).toISOString().slice(0, 10) : riskDay.date),
+        date: bill.nextDueDay ? new Date(bill.nextDueDay * 86400000).toISOString().slice(0, 10) : riskDay.date,
         kind: 'bill',
       });
     }
@@ -237,7 +308,7 @@ export function narrate(ledger, forecast, startBalance, currency = 'USD') {
     drivers.push({
       label: `${first.name} invoice`,
       amount: first.amount,
-      date: fmtDate(first.date),
+      date: first.date,
       kind: 'income',
     });
   }
