@@ -504,6 +504,16 @@ function renderPlan() {
         <span class="muted mono">alone: ${after} ${dropPoints > 0 ? `(−${dropPoints}pt)` : ''}</span>
       </div>`;
     }).join('');
+    if (plan.bufferNeeded && !plan.solved) {
+      cards.push(`<div class="card">
+        <div class="row between">
+          <h3>The part a phone call cannot fix</h3>
+          <span class="chip safe">${pct(plan.bufferRisk)} risk</span>
+        </div>
+        <p style="margin-top:8px">What is left is one client paying late. Holding <strong>${m(plan.bufferNeeded)}</strong> more in reserve closes the gap — the cheapest lever after that is a buffer, not another cancellation.</p>
+      </div>`);
+    }
+
     cards.push(`<div class="card">
       <div class="spread" style="margin-bottom:6px">
         <h3>Each change, on its own</h3>
@@ -583,7 +593,7 @@ function runPlans() {
           : `The cheapest way inside ${pct(state.plan.target)} is ${state.plan.cheapest.steps.length} change${state.plan.cheapest.steps.length > 1 ? 's' : ''}, costing ${money(state.plan.cheapest.monthlySaving, cur(), { digits: 0 })} a month.`)
         : state.plan.baseRisk <= state.plan.target
           ? `You are already at ${pctx(state.plan.baseRisk)} risk — inside your ${pct(state.plan.target)} target.`
-          : `No combination of cancellations reached ${pct(state.plan.target)}. The last plan below is as far as these levers go.`;
+          : `These levers stop at ${pct(state.plan.plans.at(-1)?.risk ?? state.plan.baseRisk)}. The rest is the invoice itself — a buffer, not a cancellation, is what closes it.`;
       status.className = state.plan.solved || state.plan.baseRisk <= state.plan.target ? 'notice' : 'notice risk';
       renderPlan();
     } finally {

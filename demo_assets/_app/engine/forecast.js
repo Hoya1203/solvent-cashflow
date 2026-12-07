@@ -108,9 +108,11 @@ export function simulate(ledger, config = {}) {
           const exponential = -Math.log(clamp(uDelay, 0.0001, 0.9999)) * delayMean;
           let delay = Math.round(exponential);
           if (uOnTime > reliability) delay += stream.intervalDays;
-          // A payment expected before today is simply already in flight.
-          pending[s] = Math.max(startDay, due[s] + delay);
+          const arrival = due[s] + delay;
           due[s] += Math.round(stream.intervalDays);
+          // A payment dated before today is already inside the opening balance.
+          // Moving a schedule earlier must not invent an extra payday.
+          if (arrival >= startDay) pending[s] = arrival;
         }
         if (pending[s] === startDay + d) {
           const noise = (uAmount + uAmount2 - 1) * 2; // ~[-1, 1]

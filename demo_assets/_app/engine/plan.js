@@ -219,6 +219,29 @@ export function optimize(ledger, baseConfig, options = {}) {
 
   const cheapest = plans.find((p) => p.reachesTarget) || null;
 
+  // When no combination of levers reaches the target, the remaining risk is the
+  // invoice itself: no cancellation saves you from a client paying a month
+  // late. The honest answer is a number, so find the buffer that would.
+  let bufferNeeded = null;
+  let bufferRisk = null;
+  if (!cheapest && baseRisk > target) {
+    const lastState = state;
+    const config = stateToConfig(baseConfig, lastState);
+    let lo = 0;
+    let hi = Math.max(1500, (baseConfig.startBalance || 0) * 2, ledger.income.monthlyAverage || 2000);
+    const atHi = simulate(ledger, { ...config, startBalance: (baseConfig.startBalance || 0) + hi });
+    if (atHi.stats.probNegative <= target) {
+      for (let i = 0; i < 9; i += 1) {
+        const mid = (lo + hi) / 2;
+        const probe = simulate(ledger, { ...config, startBalance: (baseConfig.startBalance || 0) + mid });
+        if (probe.stats.probNegative <= target) hi = mid;
+        else lo = mid;
+      }
+      bufferNeeded = Math.ceil(hi / 50) * 50;
+      bufferRisk = simulate(ledger, { ...config, startBalance: (baseConfig.startBalance || 0) + bufferNeeded }).stats.probNegative;
+    }
+  }
+
   return {
     baseRisk,
     baseStats: baseline.stats,
@@ -227,6 +250,8 @@ export function optimize(ledger, baseConfig, options = {}) {
     single,
     plans,
     cheapest,
+    bufferNeeded,
+    bufferRisk,
     solved: Boolean(cheapest),
     considered: evaluated.length,
     reachable: plans.length ? plans[plans.length - 1].risk : baseRisk,
