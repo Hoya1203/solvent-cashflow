@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>probe</title></head><body>
+<pre id="out">loading…</pre>
+<script type="module">
+import { loadModel, makeClassifier } from './engine/classify.js';
+import { buildLedger } from './engine/ledger.js';
+import { simulate, safeToSpend } from './engine/forecast.js';
+import { optimize, fixedMonthly } from './engine/plan.js';
+
+const [modelJson, demo] = await Promise.all([
+  fetch('data/classifier.json').then(r => r.json()),
+  fetch('data/demo.json').then(r => r.json()),
+]);
+const model = loadModel(modelJson);
+const classifier = makeClassifier(model);
+const ledger = buildLedger(demo.transactions, classifier, demo.meta.today);
+
+const out = {
+  recurring: ledger.recurring.map(s => ({ name: s.name, sign: s.sign, cadence: s.cadence, amount: s.amount, next: s.nextDueDay - ledger.todayDay, occ: s.occurrences, conf: +s.confidence.toFixed(2), cat: s.category, flags: s.flags })),
+  income: { streams: ledger.income.streams.map(s => ({ name: s.name, amount: s.amount, next: s.nextDueDay - ledger.todayDay, interval: s.intervalDays, cadence: s.cadence, variability: +s.variability.toFixed(3) })), background: ledger.income.background, monthlyAverage: ledger.income.monthlyAverage },
+  spend: { overallDaily: ledger.spend.overallDaily, zeroShare: ledger.spend.zeroShare, weekdayMean: ledger.spend.weekdayMean, observedDays: ledger.spend.observedDays, multipliers: ledger.spend.multipliers.length },
+  fixedMonthly: fixedMonthly(ledger),
+  spanDays: ledger.spanDays,
+  totals: ledger.totals,
+};
+for (const balance of [0, 1180, 2000, 3000, 5000]) {
+  const f = simulate(ledger, { startBalance: balance, horizonDays: 60, paths: 800, seed: 20261208 });
+  out['risk@' + balance] = { risk: +f.stats.probNegative.toFixed(3), minP10: Math.round(f.stats.minP10), endP50: Math.round(f.stats.endP50), firstRisk: f.stats.firstRiskDate };
+}
+const plan = optimize(ledger, { startBalance: 1180, horizonDays: 60, paths: 600, seed: 20261208 }, { target: 0.05, maxSteps: 3 });
+out.plan = { baseRisk: plan.baseRisk, plans: plan.plans.map(p => ({ steps: p.steps.map(s => s.label), risk: +p.risk.toFixed(3), saving: Math.round(p.monthlySaving) })), solved: plan.solved };
+document.getElementById('out').textContent = JSON.stringify(out, null, 1);
+</script>
+</body></html>

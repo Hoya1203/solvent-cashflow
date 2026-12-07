@@ -40,6 +40,7 @@ CATEGORIES = [
     "transfer",
     "fees",
     "entertainment",
+    "debt",
 ]
 
 SEEN: dict[str, list[str]] = {
@@ -93,6 +94,13 @@ SEEN: dict[str, list[str]] = {
         "PARKMOBILE",
         "CITY BIKE",
     ],
+    "debt": [
+        "AFFIRM LOAN PAYMENT",
+        "KLARNA INSTALLMENT",
+        "CREDIT CARD PAYMENT",
+        "AUTO LOAN",
+        "STUDENT LOAN SERVICER",
+    ],
     "subscription": [
         "ADOBE",
         "FIGMA",
@@ -100,8 +108,11 @@ SEEN: dict[str, list[str]] = {
         "STREAMFLIX",
         "SPOTIFY",
         "ICLOUD",
-        "DROPBOX",
+        "DROPBOX PLUS",
         "APPLE MUSIC",
+        "GOOGLE ONE STORAGE",
+        "NOTION PLUS",
+        "FIGMA PROFESSIONAL",
     ],
     "shopping": [
         "AMAZON MKTPLACE",
@@ -124,8 +135,7 @@ SEEN: dict[str, list[str]] = {
         "UNIVERSITY BOOKSTORE",
         "UDEMY",
         "EDX",
-        "STUDENT LOAN",
-        "CAMPUS TUITION",
+        "CAMPUS TUITION OFFICE",
     ],
     "travel": [
         "DELTA AIR LINES",
@@ -172,6 +182,7 @@ UNSEEN: dict[str, list[str]] = {
     "travel": ["UNITED AIRLINES", "HOTELS COM", "HERTZ", "RAIL PASS", "FLIGHT BOOKING"],
     "transfer": ["CASH APP", "WISE", "SAVINGS DEPOSIT", "BANK TRANSFER"],
     "fees": ["RETURNED PAYMENT FEE", "FOREIGN TRANSACTION FEE", "EXPEDITED PAYMENT FEE"],
+    "debt": ["SOFI LOAN PAYMENT", "MONTHLY INSTALLMENT PLAN", "CARD PAYMENT THANK YOU", "FINANCING PAYMENT"],
     "entertainment": ["REGAL CINEMAS", "EVENTBRITE", "ARCADE CITY", "COMEDY CLUB", "MUSEUM ADMISSION"],
 }
 
@@ -190,6 +201,7 @@ DESCRIPTORS: dict[str, list[str]] = {
     "travel": ["AIRLINES", "FLIGHT", "HOTEL BOOKING", "CAR RENTAL", "RAIL PASS"],
     "transfer": ["TRANSFER", "CASHOUT", "DEPOSIT"],
     "fees": ["SERVICE FEE", "TRANSACTION FEE"],
+    "debt": ["LOAN PAYMENT", "INSTALLMENT PLAN", "FINANCING PAYMENT", "CARD PAYMENT"],
     "entertainment": ["CINEMA", "TICKETS", "ARCADE", "GAMES"],
 }
 

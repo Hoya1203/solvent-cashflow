@@ -8,7 +8,7 @@
  * why the app believes it.
  */
 
-import { median, mad, toDay, fromDay, mean, clamp } from './util.js';
+import { median, mad, toDay, fromDay, mean, clamp, addDays, addMonths } from './util.js';
 
 const PROCESSOR_TOKENS = new Set([
   'sq', 'tst', 'pos', 'paypal', 'sp', 'dd', 'pp', 'pmt', 'payment', 'purchase',
@@ -63,19 +63,66 @@ export function matchCadence(intervals) {
   return best;
 }
 
-function nextDueAfter(lastDay, interval, todayDay) {
-  let due = lastDay + Math.round(interval);
+/**
+ * Advance a date by one cadence, on the calendar for month-based rhythms.
+ * Rent on the 1st stays on the 1st; adding 30 days drifts it to the 31st.
+ */
+export function advanceBy(iso, cadence) {
+  switch (cadence) {
+    case 'weekly':
+      return addDays(iso, 7);
+    case 'biweekly':
+      return addDays(iso, 14);
+    case 'monthly':
+      return addMonths(iso, 1);
+    case 'quarterly':
+      return addMonths(iso, 3);
+    case 'yearly':
+      return addMonths(iso, 12);
+    default:
+      return addDays(iso, 30);
+  }
+}
+
+function nextDueAfter(lastDate, cadence, todayDay) {
+  let iso = advanceBy(lastDate, cadence);
   let guard = 0;
-  while (due < todayDay && guard < 60) {
-    due += Math.round(interval);
+  while (toDay(iso) < todayDay && guard < 60) {
+    iso = advanceBy(iso, cadence);
     guard += 1;
   }
-  return due;
+  return iso;
 }
+
+/** Every occurrence of a series inside [start, start+horizon). */
+export function nextOccurrences(series, startIso, horizonDays) {
+  const start = toDay(startIso);
+  const out = [];
+  let iso = series.nextDueDate;
+  let guard = 0;
+  while (toDay(iso) < start && guard < 60) {
+    iso = advanceBy(iso, series.cadence);
+    guard += 1;
+  }
+  guard = 0;
+  while (toDay(iso) < start + horizonDays && guard < 200) {
+    out.push(toDay(iso));
+    iso = advanceBy(iso, series.cadence);
+    guard += 1;
+  }
+  return out;
+}
+
+// A category decides whether a repeating charge is a commitment or a habit.
+// Groceries arrive roughly monthly at the same store; that does not make them a
+// bill, and treating them as one would both inflate fixed costs and remove them
+// from the discretionary pool the forecaster samples.
+const COMMITTED_CATEGORIES = new Set([
+  'housing', 'utilities', 'subscription', 'health', 'education', 'transfer', 'debt', 'income',
+]);
 
 const JOB_KEYWORDS = [
   ['storage', ['dropbox', 'icloud', 'google one', 'onedrive', 'box', 'mega']],
-  ['design', ['adobe', 'figma', 'canva', 'sketch', 'affinity']],
   ['notes', ['notion', 'evernote', 'craft', 'obsidian']],
   ['streaming', ['streamflix', 'hulu', 'netflix', 'disney', 'hbo', 'prime video', 'apple tv']],
   ['music', ['spotify', 'apple music', 'tidal', 'deezer', 'youtube premium']],
@@ -121,7 +168,11 @@ export function detectRecurring(transactions, todayDay) {
     const priorAmounts = amounts.slice(0, -1);
     const priorMedian = priorAmounts.length ? median(priorAmounts) : medAmount;
 
-    const priceHike = amounts.length >= 3 && amounts[amounts.length - 1] > priorMedian * 1.045;
+    const priceHike =
+      last.amount < 0 &&
+      last.category === 'subscription' &&
+      amounts.length >= 3 &&
+      amounts[amounts.length - 1] > priorMedian * 1.045;
     const trial = amounts.length >= 2 && amounts[0] <= medAmount * 0.25 && medAmount > 3;
     const varies = spread > 0.08;
 
@@ -149,9 +200,11 @@ export function detectRecurring(transactions, todayDay) {
       firstDay: rows[0].day,
       lastDay: last.day,
       lastDate: last.date,
-      nextDueDay: nextDueAfter(last.day, match.medianInterval, todayDay),
+      nextDueDate: nextDueAfter(last.date, match.cadence.name, todayDay),
+      nextDueDay: toDay(nextDueAfter(last.date, match.cadence.name, todayDay)),
       occurrences: rows.length,
       confidence,
+      committed: COMMITTED_CATEGORIES.has(last.category),
       flags: {
         priceHike,
         priceHikeAmount: priceHike ? amounts[amounts.length - 1] - priorMedian : 0,
@@ -169,7 +222,7 @@ export function detectRecurring(transactions, todayDay) {
   }
 
   // Two bills doing the same job is money the person can usually get back.
-  const activeSubs = series.filter((s) => s.sign === 'out');
+  const activeSubs = series.filter((s) => s.sign === 'out' && s.committed);
   for (const s of activeSubs) {
     const job = jobOf(s.name);
     if (!job) continue;
@@ -288,6 +341,11 @@ export function buildLedger(rawTransactions, classify, todayIso) {
   const transactions = rawTransactions.map((raw, index) => {
     const day = toDay(raw.date);
     const result = classify(raw.description);
+    const isDebit = raw.amount < 0;
+    let category = raw.category || result.category;
+    // A debit the text model reads as "income" is a payment to a lender or a
+    // client refund, not a payday. Say so instead of letting it count as cash in.
+    if (isDebit && category === 'income') category = 'debt';
     return {
       id: raw.id || `t${index}`,
       date: raw.date,
@@ -296,7 +354,7 @@ export function buildLedger(rawTransactions, classify, todayIso) {
       display: displayName(raw.description),
       amount: Math.round(raw.amount * 100) / 100,
       key: merchantKey(raw.description),
-      category: raw.category || result.category,
+      category,
       confidence: result.confidence,
       unsure: result.confidence < 0.72,
       evidence: result.evidence,
@@ -307,9 +365,16 @@ export function buildLedger(rawTransactions, classify, todayIso) {
 
   const firstDay = transactions.length ? transactions[0].day : todayDay - 90;
   const spanDays = todayDay - firstDay;
-  const recurring = detectRecurring(transactions, todayDay);
+  const allSeries = detectRecurring(transactions, todayDay);
+
+  // Bills are the committed repeats; habits are repeats that belong in the
+  // discretionary pool (a weekly shop is not a subscription).
+  const bills = allSeries.filter((s) => s.sign === 'out' && s.committed);
+  const habits = allSeries.filter((s) => s.sign === 'out' && !s.committed);
+  const recurring = [...bills, ...allSeries.filter((s) => s.sign === 'in')];
+
   const income = modelIncome(transactions, recurring, spanDays, todayDay);
-  const spend = buildSpendProfile(transactions, recurring, spanDays);
+  const spend = buildSpendProfile(transactions, bills, spanDays);
 
   return {
     today: todayIso,
@@ -318,6 +383,8 @@ export function buildLedger(rawTransactions, classify, todayIso) {
     from: fromDay(firstDay),
     transactions,
     recurring,
+    bills,
+    habits,
     income,
     spend,
     totals: {

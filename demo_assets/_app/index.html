@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solvent — know your next 60 days before they happen</title>
+<meta name="description" content="An on-device cash-flow copilot for people with irregular income. It finds the day you run short, and the cheapest change that prevents it.">
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f4b43'/%3E%3Cpath d='M8 21c4-9 12-9 16 0' stroke='%23f4f1e9' stroke-width='2.4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap top-inner">
+    <a class="brand" href="#overview" data-act="view" data-view="overview">
+      <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="#1f4b43"/>
+        <path d="M7 21.5c4.2-9.5 12.6-9.5 18 0" stroke="#f4f1e9" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+        <circle cx="16" cy="11" r="1.6" fill="#f4f1e9"/>
+      </svg>
+      <span class="name">Solvent</span>
+      <span class="dot" aria-hidden="true"></span>
+    </a>
+    <nav class="tabs" aria-label="Sections">
+      <button data-act="view" data-view="overview" aria-current="true">Overview</button>
+      <button data-act="view" data-view="bills">Bills &amp; income</button>
+      <button data-act="view" data-view="plan">Fix it</button>
+      <button data-act="view" data-view="method">Method</button>
+      <button data-act="view" data-view="checks">Self-check</button>
+    </nav>
+    <div class="top-right">
+      <span class="chip plain" id="dataset-chip">synthetic demo</span>
+      <button class="btn small" data-act="import">Import CSV</button>
+      <button class="btn small primary" data-act="run-plan-top"><span class="long">Find my cheapest fix</span><span class="short">Find a fix</span></button>
+    </div>
+  </div>
+  <div class="wrap mobile-tabs" aria-label="Sections">
+    <button data-act="view" data-view="overview" aria-current="true">Overview</button>
+    <button data-act="view" data-view="bills">Bills</button>
+    <button data-act="view" data-view="plan">Fix it</button>
+    <button data-act="view" data-view="method">Method</button>
+    <button data-act="view" data-view="checks">Self-check</button>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- ============ OVERVIEW ============ -->
+  <section class="view active" id="view-overview">
+    <div class="page-head">
+      <div>
+        <h1 id="greeting">Your next 60 days</h1>
+        <p id="subtitle">Read from 205 statement lines. Nothing leaves this browser.</p>
+      </div>
+      <div class="row">
+        <label class="label" for="balance-input">Balance today</label>
+        <input type="number" id="balance-input" step="10" min="0" data-act="set-balance" aria-label="Current balance">
+      </div>
+    </div>
+
+    <div class="hero">
+      <div class="card headline-card">
+        <div class="label">Safe to spend · next 7 days</div>
+        <div class="safe-number" id="safe-number">—</div>
+        <p class="muted" id="safe-note" style="font-size:13px">at a 5% chance of going below zero</p>
+        <hr class="hair" style="margin:18px 0 14px">
+        <div class="stat-strip">
+          <div class="stat"><div class="k">Lowest 10% case</div><div class="v" id="stat-low">—</div></div>
+          <div class="stat"><div class="k">Median in 60 days</div><div class="v" id="stat-median">—</div></div>
+          <div class="stat"><div class="k">Committed each month</div><div class="v" id="stat-fixed">—</div></div>
+        </div>
+      </div>
+
+      <div class="card risk-card">
+        <div>
+          <div class="label">Chance you dip below zero</div>
+          <div class="risk-figure" id="risk-figure">—</div>
+          <div class="meter"><i id="risk-fill" class="fill-risk" style="width:0%"></i></div>
+          <p class="muted" id="risk-note" style="font-size:13px">—</p>
+        </div>
+        <div class="row between" style="margin-top:16px">
+          <div id="scenario-chip"></div>
+          <button class="btn ghost small" data-act="clear">Reset scenario</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card chart-card" style="margin-bottom:18px">
+      <div class="chart-head">
+        <div>
+          <h3>Balance, next 60 days</h3>
+          <p class="muted" style="font-size:12.5px">1,200 simulated versions of your next 60 days</p>
+        </div>
+        <div class="legend">
+          <span><i style="background:#1f4b43"></i>median</span>
+          <span><i style="background:#1f4b43;opacity:.28"></i>middle 50%</span>
+          <span><i style="background:#1f4b43;opacity:.14"></i>middle 80%</span>
+          <span><i style="background:#a8472a"></i>zero</span>
+          <span><i style="background:#2f6b4f"></i>expected invoice</span>
+        </div>
+      </div>
+      <div class="chart-wrap" id="chart-wrap">
+        <svg class="fan" id="fan" viewBox="0 0 1000 300" role="img" aria-label="Projected balance with uncertainty bands"></svg>
+      </div>
+    </div>
+
+    <div class="grid cols-2">
+      <div class="card">
+        <div class="spread" style="margin-bottom:8px">
+          <h3>What is coming</h3>
+          <span class="label">next 30 days</span>
+        </div>
+        <table class="list" id="upcoming-table"><tbody></tbody></table>
+      </div>
+      <div class="card">
+        <div class="spread" style="margin-bottom:8px">
+          <h3>Why this number</h3>
+          <span class="chip plain" id="narration-model">model v1</span>
+        </div>
+        <p id="narration-headline" style="font-family:var(--serif);font-size:18px;line-height:1.35;margin-bottom:10px">—</p>
+        <p class="muted" id="narration-start" style="font-size:13.5px">—</p>
+        <div class="hair" style="margin:14px 0"></div>
+        <div id="drivers" class="stack" style="gap:8px"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ BILLS ============ -->
+  <section class="view" id="view-bills">
+    <div class="page-head">
+      <div>
+        <h1>What repeats</h1>
+        <p>Every card below was found by looking at the gaps between charges, not by asking you to type your bills in. If a card is wrong, correct it.</p>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:18px">
+      <div class="spread" style="margin-bottom:12px">
+        <h3>Committed outflow</h3>
+        <span class="label" id="bills-count">—</span>
+      </div>
+      <div class="bills-grid" id="bills-grid"></div>
+    </div>
+    <div class="grid cols-2">
+      <div class="card">
+        <h3 style="margin-bottom:10px">Income</h3>
+        <div id="income-list" class="stack"></div>
+      </div>
+      <div class="card">
+        <h3 style="margin-bottom:10px">How the app reads a line</h3>
+        <p class="muted" style="font-size:13.5px;margin-bottom:12px">A small classifier runs locally on each description. It ships with its measured accuracy, including where it fails.</p>
+        <div id="classifier-sample" class="stack" style="gap:10px"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ PLAN ============ -->
+  <section class="view" id="view-plan">
+    <div class="page-head">
+      <div>
+        <h1>The cheapest fix</h1>
+        <p>Not every fix is cancelling something. Sometimes asking one client to pay a week earlier beats cutting every subscription you own — and the simulation can tell the difference.</p>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:18px">
+      <div class="grid cols-3" style="gap:22px">
+        <div>
+          <div class="label">Target safety</div>
+          <div class="seg" role="group" aria-label="Target risk" id="target-seg">
+            <button data-act="target" data-value="0.03">3%</button>
+            <button data-act="target" data-value="0.05" aria-pressed="true">5%</button>
+            <button data-act="target" data-value="0.10">10%</button>
+          </div>
+        </div>
+        <div>
+          <div class="label">Invoice reliability <span id="reliability-value" class="mono">88%</span></div>
+          <input type="range" id="reliability" min="60" max="100" step="1" value="88" data-act="reliability" aria-label="Invoice reliability">
+          <p class="muted" style="font-size:12px">How often invoices land when expected, from your own history.</p>
+        </div>
+        <div>
+          <div class="label">Stress test</div>
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <select id="shock" data-act="shock" aria-label="Income shock">
+              <option value="1">Income as usual</option>
+              <option value="0.9">Clients pay 10% less</option>
+              <option value="0.8">Clients pay 20% less</option>
+              <option value="0.7">Clients pay 30% less</option>
+            </select>
+            <input type="number" id="extra" min="0" step="50" placeholder="surprise bill" data-act="extra" aria-label="Unexpected expense">
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="plan-status" class="notice" style="margin-bottom:18px">
+      Press <strong>Find my cheapest fix</strong> to search every combination of one, two or three changes.
+    </div>
+    <div id="plan-results" class="grid" style="gap:14px"></div>
+  </section>
+
+  <!-- ============ METHOD ============ -->
+  <section class="view method" id="view-method">
+    <div class="page-head">
+      <div>
+        <h1>Method, and what it does not know</h1>
+        <p>Everything on the other tabs comes from four pieces of code, all of which run in this browser. This page is the honest version of what they do.</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>1 · Read the statement</h3>
+      <p>Statement lines are grouped by merchant key — the first meaningful tokens after stripping card processors, store numbers, dates and phone numbers. A small logistic-regression classifier trained on hashed character 3–5 grams and word unigrams assigns a spending category, so the model knows which lines are fixed, which are discretionary and which are cancellable.</p>
+      <div id="model-card" class="stack" style="gap:8px;margin-top:10px"></div>
+
+      <h3>2 · Find what repeats</h3>
+      <p>A series is called recurring when at least three charges share a merchant, the median gap matches a weekly, fortnightly, monthly, quarterly or yearly cadence within tolerance, and 55% of the gaps fit that cadence. Each claim carries its own evidence — the gaps and the amounts — and the Bills tab shows them.</p>
+
+      <h3>3 · Simulate the next 60 days</h3>
+      <p>Each simulated path spends a day at a time: committed bills land on their due dates, invoices arrive late (an exponential delay, with a chance of slipping a whole cycle), and discretionary spending is resampled from the person's own observed days rather than a normal curve.</p>
+      <div class="formula">balance[d] = balance[d-1] − bills[d] + income[d] − spend~Empirical(weekday) − extra[d]</div>
+      <p style="margin-top:10px">Risk is the share of paths that touch zero. The 10th percentile across paths is the plan-able number: four out of five futures are better than it.</p>
+
+      <h3>4 · Search for the cheapest fix</h3>
+      <p>Every scenario — before a fix, after a fix, a stress test — reads the same random draws in the same order, so the difference between two numbers is the effect of the change and not the effect of noise. The planner walks the levers greedily (cancel a bill, move an invoice earlier) and stops at the cheapest set that reaches the target.</p>
+
+      <h3>Privacy</h3>
+      <p>There is no backend. The classifier weights, the engine and the demo data are static files. A pasted CSV is read in memory with the browser's File API, never uploaded, and forgotten when the tab closes — nothing is written to local storage, cookies or an account.</p>
+
+      <h3>Responsible use</h3>
+      <ul>
+        <li>The model reports accuracy on merchants it has never seen, including the case where it fails: bare brand names with no descriptive word are only about half right. That is why every category is one tap from being corrected, and why a category never moves money — it only separates committed from discretionary spending.</li>
+        <li>A forecast is not a promise. The app reports a distribution and says so in the headline, rather than a single confident line.</li>
+        <li>Nothing here moves money, opens an account or contacts a bank.</li>
+        <li>The demo persona is invented. No real statement was used to train or test anything.</li>
+      </ul>
+
+      <h3>Known limits</h3>
+      <ul>
+        <li>Income that has never appeared in the history cannot be forecast — a new client is invisible until the first payment lands.</li>
+        <li>Seasonal spikes (December, tuition terms) are not modelled explicitly; they show up only as the ordinary spread of observed days.</li>
+        <li>Weekly-paid workers are handled, but a fortnightly payday that drifts is treated as unreliable rather than modelled as a schedule change.</li>
+        <li>CSV import reads date, description and amount columns; a bank that splits information across unusual columns may need editing first.</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ============ CHECKS ============ -->
+  <section class="view" id="view-checks">
+    <div class="page-head">
+      <div>
+        <h1>Self-check</h1>
+        <p>The engine's own tests, executed in this tab. The Python pipeline has its own suite (<span class="mono">python3 -m pytest ml/tests</span>) which verifies the same feature hashes as the JavaScript below.</p>
+      </div>
+      <button class="btn primary" data-act="run-tests">Run the suite</button>
+    </div>
+    <div class="card">
+      <div class="spread" style="margin-bottom:10px">
+        <h3>Engine tests</h3>
+        <span class="label" id="test-summary">not run</span>
+      </div>
+      <div id="test-list"></div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <span>Solvent · built for SLAY HACKS 2026 · on-device, no account, no upload</span>
+    <span><a href="https://github.com/Hoya1203/solvent" id="repo-link">source</a> · <a href="#method" data-act="view" data-view="method">method</a></span>
+  </div>
+</footer>
+
+<dialog id="import-dialog">
+  <form method="dialog" id="import-form">
+    <div class="dialog-body">
+      <h2 style="margin-bottom:6px">Read your own statement</h2>
+      <p class="muted" style="font-size:13.5px;margin-bottom:14px">Nothing is uploaded. Pick a CSV exported from your bank — it looks for date, description and amount (or debit/credit) columns.</p>
+      <div class="row" style="gap:10px;margin-bottom:12px;flex-wrap:wrap">
+        <input type="file" id="csv-file" accept=".csv,text/csv" aria-label="CSV file">
+        <input type="number" id="csv-balance" placeholder="Balance today" step="10" aria-label="Balance today">
+        <select id="csv-currency" aria-label="Currency">
+          <option value="USD">USD $</option>
+          <option value="EUR">EUR €</option>
+          <option value="KRW">KRW ₩</option>
+        </select>
+      </div>
+      <div class="dropzone" id="dropzone">or drop a file here</div>
+      <textarea id="csv-text" placeholder="…or paste the CSV text" style="margin-top:12px"></textarea>
+      <p class="muted" id="import-status" style="font-size:12.5px;margin-top:8px"></p>
+    </div>
+    <div class="dialog-foot">
+      <button class="btn ghost" value="cancel">Cancel</button>
+      <button class="btn primary" value="none" data-act="load-csv">Read it</button>
+    </div>
+  </form>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -171,7 +171,7 @@ def build() -> dict:
             "today": TODAY.isoformat(),
             "horizonDays": 60,
             "startBalance": 1180.00,
-            "incomeReliability": 0.88,
+            "incomeReliability": 0.95,
             "source": "synthetic",
             "note": "Invented persona used for the demo. No real account data.",
         },

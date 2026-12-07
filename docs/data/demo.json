@@ -6,7 +6,7 @@
   "today": "2026-12-08",
   "horizonDays": 60,
   "startBalance": 1180.0,
-  "incomeReliability": 0.88,
+  "incomeReliability": 0.95,
   "source": "synthetic",
   "note": "Invented persona used for the demo. No real account data."
  },
